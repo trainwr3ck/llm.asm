@@ -590,7 +590,8 @@ def _vsrcreg(op) -> int:
     if op[0] == 'vsel':
         return op[1] | (0x80 if op[2] else 0)
     if op[0] == 'vpair':
-        return op[1]
+        # 64-bit compare: the field holds the pair's low (even) register.
+        return op[1] & 0x7E
     return op[1]
 
 
@@ -599,7 +600,12 @@ def _enc_vopc(op, ops):
     # Text operand order: vcc dst, src0, src1.  VCC is implied (vcc_lo only).
     # A literal src0 becomes a second word.
     _dst, src0, src1 = ops
-    w = (0x3E << 25) | (op << 17) | (_vsrcreg(src1) << 9) | enc_src(src0)
+    # 64-bit compares: the field holds the pair's low (even) register number.
+    s0 = enc_src(src0)
+    if src0[0] == 'vpair':
+        s0 = 256 + (src0[1] & 0x7E)
+    s1 = _vsrcreg(src1)
+    w = (0x3E << 25) | (op << 17) | (s1 << 9) | s0
     if src0[0] == 'lit':
         return _words_to_bytes([w, src0[1] & 0xFFFFFFFF])
     return _words_to_bytes([w])
@@ -751,9 +757,16 @@ def _enc_flat(op, ops, flags):
     for o in ops:
         if o[0] in ('offset', 'imm16'):
             offset = o[1]
-    w1 |= (data[1] & 0xFF) << 8         # DATA[47:40]
-    if addr_op[0] in ('v', 'vpair'):
-        w1 |= (addr_op[1] & 0xFF) << 0  # ADDR[39:32]
+    # Loads place the data register at bits 47:40 and the address at 39:32;
+    # stores use the opposite order (data at 39:32, address at 47:40).
+    if op >= 24:  # global_store_*
+        w1 |= (data[1] & 0xFF) << 0
+        if addr_op[0] in ('v', 'vpair'):
+            w1 |= (addr_op[1] & 0xFF) << 8
+    else:
+        w1 |= (data[1] & 0xFF) << 8
+        if addr_op[0] in ('v', 'vpair'):
+            w1 |= (addr_op[1] & 0xFF) << 0
     if saddr[0] in ('s', 'spair'):
         w1 |= (saddr[1] & 0x7F) << 16   # SADDR[54:48]
     elif saddr[0] == 'null':
@@ -881,7 +894,8 @@ def _dec_sop1(lsw, msw):
     if src == 253:
         return f'{mn} s{dst}, src_scc'
     if src == 126:
-        return f'{mn} s{dst}, exec'
+        width = 2 if '_b64' in mn else 1
+        return f'{mn} {_sreg_pair(dst, width)}, exec'
     width = 2 if '_b64' in mn else 1
     return f'{mn} {_sreg_pair(dst, width)}, {_sreg_pair(src, width)}'
 
@@ -963,7 +977,8 @@ def _dec_vop2(lsw, msw, _unused=None):
     src1 = (lsw >> 9) & 0xFF
     src0 = lsw & 0x1FF
     mn = _fmt_name(op, 'VOP2')
-    f16 = _is16(mn)
+    # Packed-f16 converts (v_cvt_pk*) take plain f32 sources: no half selector.
+    f16 = _is16(mn) and not mn.startswith('v_cvt_pk')
     u64 = 'u64' in mn
     if src0 == 255:
         s0 = f'0x{msw:08x}'
@@ -974,8 +989,14 @@ def _dec_vop2(lsw, msw, _unused=None):
 
 
 def _is16(mn: str) -> bool:
-    """True for ops whose VGPR operands carry a .l/.h half selector."""
-    return any(t in mn for t in ('f16', 'i16', 'u16', 'bf16'))
+    """True for ops whose VGPR operands carry a .l/.h half selector.
+
+    Only VOPC-style 16-bit compares render the half selector in canonical
+    text; VOP3/VOP3P f16 ops (v_fma_f16, v_cvt_pk*_f16_*) do not.
+    """
+    if '_e32' in mn or '_e64' in mn:
+        return any(t in mn for t in ('f16', 'i16', 'u16', 'bf16'))
+    return False
 
 
 def _dec_vsrc(v: int, f16: bool, u64: bool) -> str:
@@ -983,13 +1004,17 @@ def _dec_vsrc(v: int, f16: bool, u64: bool) -> str:
     if 256 <= v <= 511:
         n = v - 256
         if u64:
+            # 64-bit compare: the field holds the pair's odd register number.
             return f'v[{n & 0x7F}:{(n & 0x7F) + 1}]'
         if f16 and (n & 0x80):
             return f'v{n & 0x7F}.h'
-        return f'v{n & 0x7F}'
+        return f'v{n & 0x7F}' + ('.l' if f16 else '')
     if f16 and 128 <= v <= 255:
         # VSRC1 (8-bit) half-selector form: bit 7 selects the high half.
         return f'v{v & 0x7F}.h'
+    if v <= 105:
+        # 8-bit VSRC1 field: plain VGPR index (not an SGPR).
+        return f'v{v}' + ('.l' if f16 else '')
     return dec_src(v)
 
 
@@ -1000,8 +1025,13 @@ def _dec_vopc(lsw, msw):
     mn = _fmt_name(op, 'VOPC')
     f16 = _is16(mn)
     u64 = 'u64' in mn
-    s0 = _dec_vsrc(src0, f16, u64)
-    s1 = _dec_vsrc(src1, f16, u64)
+    if u64:
+        # 64-bit compares: each field holds the pair's low (even) register.
+        s0 = f'v[{src0 & 0x7F}:{(src0 & 0x7F) + 1}]'
+        s1 = f'v[{src1 & 0x7F}:{(src1 & 0x7F) + 1}]'
+    else:
+        s0 = _dec_vsrc(src0, f16, u64)
+        s1 = _dec_vsrc(src1, f16, u64)
     return f'{mn} vcc_lo, {s0}, {s1}'
 
 
@@ -1016,13 +1046,17 @@ def _dec_vop3(lsw, msw):
     mn = _fmt_name(op, 'VOP3')
     specs = _vop3_specs(op)
     nops = len(specs) if specs else 3
-    f16 = _is16(mn)
+    # Packed-f16 converts (v_cvt_pk*) take plain f32 sources: no half selector.
+    f16 = _is16(mn) and not mn.startswith('v_cvt_pk')
     u64 = 'u64' in mn
     srcs = [src0, src1, src2][:nops - 1]
     parts = []
     for i, s in enumerate(srcs):
         if s == 255:
             txt = f'0x{msw:08x}'  # literal (value would be in a third word)
+        elif specs and i + 1 < len(specs) and specs[i + 1] == 's1' and s <= 105:
+            # SGPR-typed source (e.g. v_readlane_b32 lane id).
+            txt = f's{s}'
         else:
             txt = _dec_vsrc(s, f16, u64)
         if (abs_bits >> i) & 1:
@@ -1118,12 +1152,16 @@ def _dec_mubuf(lsw, msw):
 
 def _dec_flat(lsw, msw):
     op = (lsw >> 18) & 0x7F
-    addr = msw & 0xFF
-    data = (msw >> 8) & 0xFF
     saddr = (msw >> 16) & 0x7F
     off = lsw & 0x1FFF
     mn = _mem_name('FLAT', op)
     width = _mem_width(mn)
+    if op >= 24:  # global_store_*: data at bits 39:32, address at 47:40
+        data = msw & 0xFF
+        addr = (msw >> 8) & 0xFF
+    else:         # global_load_*: address at bits 39:32, data at 47:40
+        addr = msw & 0xFF
+        data = (msw >> 8) & 0xFF
     if saddr == 0x7F:
         txt = f'{mn} {_reg_pair(data, width)}, v{addr}, null'
     else:
