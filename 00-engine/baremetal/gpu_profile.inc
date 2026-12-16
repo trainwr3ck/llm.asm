@@ -5,8 +5,9 @@
 ; does for the per-target names. A target file passes one -DGPU_TARGET_* (see
 ; targets/*.mk -> BAREMETAL_DEFINES):
 ;
-;   -DGPU_TARGET_GA10X / _AD10X / _GB20X   NVIDIA driver in the image
-;   -DGPU_TARGET_RDNA3                     AMD RDNA3 driver in the image
+;   -DGPU_TARGET_GA10X / _AD10X / _GB20X   NVIDIA, GA10x driver sources
+;   -DGPU_TARGET_<any other name>          that GPU's own driver package
+;   (no -DGPU_TARGET_* at all)             the default driver, as below
 ;
 ; This file turns those flags into GPU_HAS_NVIDIA_DRIVER, the single macro the
 ; base guards its NVIDIA regions on, and defaults it on when a build names no
@@ -35,9 +36,12 @@
     %define GPU_HAS_NVIDIA_DRIVER
 %endif
 
-; A build that names no GPU driver gets the NVIDIA one, matching the pre-flag
-; behaviour of the base. A target that names a different driver must not get it.
-%ifndef GPU_TARGET_RDNA3
+; A build that names no GPU driver at all gets the NVIDIA one, matching the
+; pre-flag behaviour of the base. Any -DGPU_TARGET_* names a driver package of
+; its own, so such a build must not get it. GPU_TARGET_NAMED is derived by
+; baremetal/Makefile from whether a flag was passed, which is what keeps this
+; file from having to list every GPU that will ever exist.
+%ifndef GPU_TARGET_NAMED
     %ifndef GPU_HAS_NVIDIA_DRIVER
         %define GPU_HAS_NVIDIA_DRIVER
     %endif

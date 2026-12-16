@@ -22,9 +22,12 @@ LINUX_BINS := \
 	$(BIN)/asm-llm-gpu-os
 LINUX_BINS := $(filter-out $(addprefix $(BIN)/,$(UNPORTED_BINS)),$(LINUX_BINS))
 
-# Only targets backed by the loader.asm/r610_rpc.asm bare-metal driver build bin/BOOTX64.EFI
+# Only targets backed by the loader.asm bare-metal driver build bin/BOOTX64.EFI
 # (GB20x uses its separate bmb/m3hw/m5hw targets in baremetal/Makefile).
-HAS_BAREMETAL := $(wildcard baremetal/drivers/$(or $(GPU_DRIVER_SRC),$(GPU_DRIVER))/r610_rpc.asm)
+# The NVIDIA families are recognised by their shared r610_rpc.asm. A driver
+# package that does not use that file opts in by setting HAS_BAREMETAL in its
+# own target file, so no vendor name is hardcoded here.
+HAS_BAREMETAL ?= $(wildcard baremetal/drivers/$(or $(GPU_DRIVER_SRC),$(GPU_DRIVER))/r610_rpc.asm)
 # A kernel-pack target may name the engine its pack's Makefile produces
 # (amd-rdna3 -> asm-llm-rdna3). It is copied into the target's bin/ like the
 # SASS engine rules below do for the packs built into this tree.

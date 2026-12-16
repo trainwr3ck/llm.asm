@@ -604,8 +604,21 @@ check_model:
 %else
 ; A build that names its own -DGPU_TARGET_* carries its own driver package
 ; under drivers/<vendor_arch>/; nothing above changes. See PORTING_GPU.md.
+%ifdef GPU_TARGET_RDNA3
+%include "drivers/amd_rdna3/driver.inc"
 %endif
+%endif
+%ifdef GPU_HAS_NVIDIA_DRIVER
 %include "tests/shared.inc"
+%else
+; tests/shared.inc exercises rpc_wire, radix3_build and gmmu_*, which only the
+; NVIDIA driver package builds. A GPU without those objects still has to
+; resolve the symbol console.inc's selftest calls, so it reports "no shared
+; ring test to fail" rather than silently claiming one passed.
+shared_selftest:
+    xor eax,eax                   ; 0 = nothing ran, nothing failed
+    ret
+%endif
 align 4096, db 0
 reloc_page:
     dd data_page,12
@@ -623,6 +636,8 @@ manifest:
 %include "data.inc"
 %ifdef GPU_HAS_NVIDIA_DRIVER
 %include "build/ga102_blobs.inc"
+%elifdef GPU_TARGET_RDNA3
+%include "build/gfx1100_blobs.inc"
 %endif
 align 512, db 0
 data_end:

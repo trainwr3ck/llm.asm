@@ -154,7 +154,7 @@ curl -N http://127.0.0.1:8080/v1/chat/completions \
 | `nvidia-ad10x` | **RTX 4090 / 4080 / 4070 / L40S** | `sm89` | Verified (RTX 4090) | SM86 pack (binary-compatible) | **Bare-metal verified on RTX 4090; other SKUs help wanted** |
 | `nvidia-gk210` | **Tesla K80** | `sm37` | — | — (kernel pack and host programs build; no driver path yet) | **In progress** ([`kernels/sm37/`](kernels/sm37/README.md)) |
 | `nvidia-gb20x` | **RTX 5090 / 5080** | `sm120` | — | Verified (RTX 5090, `asm-llm-gpu`) | **Bare-metal Help Wanted** |
-| `amd-rdna3` | **RX 7900 XTX / XT (`gfx1100`)** | `gfx1100` | — | Verified (RX 7900 XTX, `asm-llm-rdna3`) | **Linux-static verified; bare-metal Help Wanted** ([`kernels/gfx1100/`](kernels/gfx1100/README.md)) |
+| `amd-rdna3` | **RX 7900 XTX / XT (`gfx1100`)** | `gfx1100` | M1 probe only (no silicon) | Verified (RX 7900 XTX, `asm-llm-rdna3`) | **Linux-static verified; bare-metal probe + VRAM allocator, no compute path** ([`kernels/gfx1100/`](kernels/gfx1100/README.md)) |
 | `intel-xe` | **Intel Arc (`Xe-HPG`)** | `xe` | — | — | **Help Wanted** |
 
 Want to boot `llm.asm` on your RTX 4090, RTX 5090, AMD RDNA3, or Intel Arc?  
