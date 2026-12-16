@@ -1144,9 +1144,11 @@ guest_test:
     call hex
     call nl
     int3
+%ifdef GPU_HAS_NVIDIA_DRIVER
     call firmware_radix_test
     test eax,eax
     jz .bad
+%endif
     call shared_selftest
     test eax,eax
     jnz .bad
@@ -1300,6 +1302,8 @@ poweroff:
 
 ; Software-only DMA rehearsal using actual preloaded image bytes. Allocate
 ; conventional frames once, copy, publish raw addresses and walk back every byte.
+; Built on radix3_build, so it belongs to the NVIDIA driver build.
+%ifdef GPU_HAS_NVIDIA_DRIVER
 firmware_radix_test:
     mov r12,[payloads+16]
     add r12,[fw_ranges]
@@ -1361,3 +1365,4 @@ firmware_radix_test:
 .bad:
     xor eax,eax
     ret
+%endif

@@ -1,4 +1,7 @@
 %include "efi_header.inc"
+; Which GPU driver this image carries is chosen by build flags, not by
+; an edit here. See gpu_profile.inc and gpu_strings.inc.
+%include "gpu_profile.inc"
 %define EFI_ERROR 0x8000000000000000
 %define UC_BITS 0x18
 %define WC_BITS 0x80
@@ -88,7 +91,7 @@ entry:
     checked
 %ifdef QWEN35_ENGINE
     call load_qwen35_payloads
-%else
+%elifdef GPU_HAS_NVIDIA_DRIVER
     call find_payload_volume
     lea r12,[manifest]
     lea r13,[payloads]
@@ -579,6 +582,7 @@ check_model:
 %include "net/udp_dhcp.inc"
 %include "net/tcp.inc"
 %include "net/http_openai.inc"
+%ifdef GPU_HAS_NVIDIA_DRIVER
 %include "drivers/nvidia_ga10x/r610_rpc.asm"
 %include "drivers/nvidia_ga10x/radix3.asm"
 %include "drivers/nvidia_ga10x/vbios_fwsec.asm"
@@ -597,6 +601,10 @@ check_model:
 %else
 %include "drivers/nvidia_ga10x/ga10x_m3.inc"
 %endif
+%else
+; A build that names its own -DGPU_TARGET_* carries its own driver package
+; under drivers/<vendor_arch>/; nothing above changes. See PORTING_GPU.md.
+%endif
 %include "tests/shared.inc"
 align 4096, db 0
 reloc_page:
@@ -607,9 +615,15 @@ data_page:
     dq PREFERRED_BASE+entry
 align 8,db 0
 manifest:
+%ifdef GPU_HAS_NVIDIA_DRIVER
 %include "build/manifest.inc"
+%else
+    dq 0                                ; no FAT payloads for this GPU
+%endif
 %include "data.inc"
+%ifdef GPU_HAS_NVIDIA_DRIVER
 %include "build/ga102_blobs.inc"
+%endif
 align 512, db 0
 data_end:
 absolute data_end
