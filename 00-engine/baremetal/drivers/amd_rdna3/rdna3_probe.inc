@@ -67,6 +67,13 @@ gpu_probe:
     push r14
     push r15
 
+    ; loader.asm calls gpu_probe once during boot, before anything has been
+    ; asked for. Count the passes so the automatic one can be read-only; see
+    ; the bring-up gate below for why that matters.
+    movzx eax,byte [rd_probe_pass]
+    inc eax
+    mov byte [rd_probe_pass],al
+
     ; Locate the compiled-in RDNA3 SKU in pci_list via the HAL matcher.
     lea r12,[pci_list]
     mov r13d,[pci_count]
@@ -316,6 +323,34 @@ gpu_probe:
     ; CP_HQD_ACTIVE is set, which is the one thing that wedges a live queue.
     ; Stages are numbered from 1 so that 0 means "nothing has run".
     ;
+    ; NOTHING IS WRITTEN ON THE AUTOMATIC BOOT PASS.  loader.asm calls
+    ; gpu_probe during boot, and on a real card that card may be the one UEFI
+    ; GOP is using for the console. Bring-up unhalt's MEC ME1, programs an HQD
+    ; over whatever the firmware left there and dispatches into it, all with no
+    ; PSP/SMU handshake and no GC microcode loaded - the sequence amdgpu only
+    ; ever performs after gfx_v11_0_early_init, mcUcodeLoadStart and a full mode-2
+    ; reset. Running it unattended, on the console device, on a machine whose
+    ; only output is that same console, is how a bring-up attempt loses the log
+    ; it was meant to produce. So the first pass reports what the card said and
+    ; stops; bring-up runs when `gpu` is typed at m0>, where a human is watching
+    ; and a stage failure can be retried.
+    ;
+    ; The first pass touches no GPU *control* register. Its only device writes
+    ; are the PCI command bits (memory space + bus master, which UEFI already
+    ; sets for a device it is driving) and the NBIO MM_INDEX / MM_INDEX_HI
+    ; address registers that rd_mm_vram_read has to program to read the
+    ; discovery table out of VRAM at all - address selection for a read window,
+    ; not device state. Everything else is a read through RSMU index/data or the
+    ; MMIO window. That is what makes it safe to leave in the boot path.
+    movzx eax,byte [rd_probe_pass]
+    cmp al,1
+    jne .bringup_ok
+    cmp byte [rd_bringup_stage],0
+    jne .bringup_ok
+    say k_rd_boot_readonly
+    jmp .done
+.bringup_ok:
+
     ; Stage 1 only checks variables that gpu_probe already published, so it runs
     ; either way and still reports what it found.
     movzx eax,byte [rd_bringup_stage]

@@ -522,5 +522,9 @@ rd_bringup_stage:   resb 1                  ; highest bring-up stage completed; 
                                             ; gpu_probe is re-callable and resumes at
                                             ; the next stage rather than refusing to run
                                             ; again after a stage failed.
+rd_probe_pass:      resb 1                  ; how many times gpu_probe has run. The
+                                            ; first pass is loader.asm's automatic one
+                                            ; and is read-only; bring-up only runs on a
+                                            ; later pass, i.e. the `gpu` shell verb.
 rd_smoke_result:    resq 1                  ; cbuf0[0] read back after the smoke test
 %endif

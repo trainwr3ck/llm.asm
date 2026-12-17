@@ -164,6 +164,19 @@ re-break by reading the helper as if it did something more obvious.
   means "nothing has run", and the bump-pointer rewind happens only at stage 0.
   Retrying a failed stage leaks that stage's previous VRAM block; rewinding
   instead would orphan a block the page table walker or the queue may still use.
+- **The automatic boot pass writes no control register.** `loader.asm` calls
+  `gpu_probe` during boot, and on a real card that card may be the one UEFI GOP
+  is driving for the console. Bring-up unhalt's MEC ME1, programs an HQD over
+  whatever the firmware left there and dispatches into it with no PSP/SMU
+  handshake and no GC microcode loaded — a sequence amdgpu only ever performs
+  after `gfx_v11_0_early_init`, `mcUcodeLoadStart` and a mode-2 reset. Running
+  that unattended, on the console device, on a machine whose only output is that
+  same console, is how a bring-up attempt loses the log it was meant to produce.
+  `rd_probe_pass` counts the passes; the first one reports what the card said and
+  stops, and bring-up runs when `gpu` is typed at `m0>`, where a human is
+  watching and a failed stage can be retried. The first pass still writes the PCI
+  command bits and the NBIO `MM_INDEX`/`MM_INDEX_HI` read-window address
+  registers — address selection for a read, not device state.
 - **No register is written before IP discovery is validated.** Stage 2 is the
   first writer, so `gpu_probe` stops there when `rd_disc_ok` is 0 and prints
   `IP discovery table not validated`. Otherwise every `RSTORE` resolves against
@@ -181,8 +194,18 @@ card: the image boots and reports no RDNA3 device. Note that mainline routes
 gfx11 user queues through MES (`mes_v11_0` `add_hw_queue`); this driver programs
 the HQD directly, which is the open question for a first real run.
 
-Things a first silicon run should check, in order, with the `gpu` verb re-run
-between stages so a failure can be retried without re-flashing:
+What a first boot should do, and what it is not expected to do: boot to `m0>`
+with the read-only pass printed, having reported the BAR map, the discovery
+table, VRAM sizing and the status registers. **It is not expected to reach a
+running queue.** PSP and SMU firmware are never loaded and the GC PFP/ME/MEC/RLC
+microcode is never uploaded — the 9 blobs are embedded and pinned but nothing
+consumes them — so stages 3 and 4 are expected to fail on real hardware, and
+amdgpu would not attempt them at all before `mcUcodeLoadStart`. A first run that
+prints the read-only report and then fails cleanly at stage 3, with the console
+still alive, is the expected good outcome.
+
+Things a first silicon run should then check, in order, with the `gpu` verb
+re-run between stages so a failure can be retried without re-flashing:
 
 - **The HDP flush offset.** `rd_hdp_flush` writes a dword at
   `rd_mmio + HDP_MEM_FLUSH_BYTE`, where the offset is

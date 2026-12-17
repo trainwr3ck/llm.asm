@@ -51,6 +51,8 @@ k_rd_smoke_ok:  db `rd_smoke_run=`,0
 k_rd_smoke_val: db ` cbuf0[0]=`,0
 k_rd_smoke_want: db ` (0xDEADBEEFCAFEBABE expected)\r\n`,0
 k_rd_bringup_up: db `bring-up complete: HQD left as-is, no re-alloc\r\n`,0
+; The boot pass only reads; see the gate in rdna3_probe.inc.
+k_rd_boot_readonly: db `boot pass: read-only, no control register written - type gpu to run bring-up\r\n`,0
 k_rd_stage:     db ` bring-up stage=`,0
 
 k_rd_fw_sos:    db `PSP SOS img=`,0

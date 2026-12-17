@@ -48,8 +48,13 @@
 #   - Bring-up order for this driver is probe -> VMID 0 aperture -> MEC/HQD ->
 #     AQL, with PSP/SMU microcode load and SDMA still outstanding. Each stage is
 #     resumable (rd_bringup_stage), so a failed one is retried by re-running the
-#     `gpu` verb, and no register is written until IP discovery validates the
-#     ip_base table. Note that
+#     `gpu` verb, and no control register is written until IP discovery validates
+#     the ip_base table. The automatic boot pass is read-only (rd_probe_pass):
+#     the card may be the UEFI GOP console device, and bring-up unhalt's MEC and
+#     programs an HQD with no PSP/SMU handshake and no GC microcode loaded, so it
+#     runs only when `gpu` is typed at m0>. A first real boot is therefore not
+#     expected to reach a running queue - stages 3-4 should fail cleanly with the
+#     console alive. Note that
 #     mainline routes gfx11 user queues through MES (mes_v11_0 add_hw_queue);
 #     this driver programs the HQD directly instead, which is the open question
 #     for the first real-silicon run. See PORTING_GPU.md and
