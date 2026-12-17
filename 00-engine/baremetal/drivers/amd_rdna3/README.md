@@ -204,6 +204,19 @@ amdgpu would not attempt them at all before `mcUcodeLoadStart`. A first run that
 prints the read-only report and then fails cleanly at stage 3, with the console
 still alive, is the expected good outcome.
 
+**Capture the log over COM1, not over the network.** The image has a working
+network stack and an HTTP server even on this target, and `GET /screenshot`
+returns the whole GOP framebuffer as a 32-bit BMP - but that framebuffer is
+`[fb]`, and on a machine whose only GPU is the card being brought up, GOP is
+running *on that card*. A bring-up failure that wedges the GPU takes the
+framebuffer with it, so the screenshot channel dies exactly when it is needed.
+COM1 does not: `serial_init` probes a 16550 at 0x3F8 and every console write
+goes out both GOP and COM1, so a motherboard header plus a USB-serial adapter
+gives a log that survives a GPU wedge, a hang and a power cycle. There is no FAT
+write path in the bare-metal image, so COM1 and GOP are the only two exits.
+`net_poll` runs only in the idle and console loops, never during bring-up, so
+the network is a snapshot of a healthy screen, not a live stream.
+
 Things a first silicon run should then check, in order, with the `gpu` verb
 re-run between stages so a failure can be retried without re-flashing:
 
