@@ -32,7 +32,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
+.PHONY: all qwen35-efi iso usb-img usb-esp media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
 
 NET_DEPS := $(wildcard hal/*.inc drivers/net_*/*.inc drivers/usb_xhci/*.inc net/*.inc)
 
@@ -145,6 +145,18 @@ iso: build/BOOTX64_QWEN35.EFI
 usb-img: build/BOOTX64_QWEN35.EFI
 	@if [ -z "$(GGUF)" ]; then echo "Usage: make usb-img GGUF=/path/to/model.gguf [PLE_GGUF=/path/to/ple.gguf] [TARGET=nvidia-ga10x] [USB_OUT=out-usb.img]"; exit 1; fi
 	bash qwen35/pack_usb.sh "$(GGUF)" "$(USB_OUT)" build/BOOTX64_QWEN35.EFI build/GSP.DAT "$(PLE_GGUF)"
+
+# A whole-disk GPT image holding only the ESP, for a target that streams no
+# payload off the media. usb-img above is the other packer and it is
+# Qwen3.5/NVIDIA-specific: it writes an ASMLGGUF superblock that only
+# ga10x_qwen35.inc reads, and loader.asm embeds a FAT manifest only under
+# GPU_HAS_NVIDIA_DRIVER, so there is no MODEL.DAT for another driver to find.
+# A driver whose firmware is linked into the image - amd-rdna3 embeds its 9
+# gfx1100 blobs, amd-polaris10 its microcode - needs this one instead.
+# USB_OUT already names the file per target (build/llm-asm-<TARGET>-usb.img)
+# and ESP_MIB defaults the ESP size here.
+usb-esp: build/BOOTX64.EFI
+	bash tests/pack_esp_usb.sh build/BOOTX64.EFI $(USB_OUT) $(or $(ESP_MIB),64)
 
 # TARGET_DEFINES selects the target's GSP signature section in radix3.asm; the chip stamp
 # rebuilds these objects when TARGET switches between GA102 and AD102.

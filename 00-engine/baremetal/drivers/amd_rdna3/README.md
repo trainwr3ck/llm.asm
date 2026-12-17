@@ -204,6 +204,17 @@ amdgpu would not attempt them at all before `mcUcodeLoadStart`. A first run that
 prints the read-only report and then fails cleanly at stage 3, with the console
 still alive, is the expected good outcome.
 
+**Media: `make -C 00-engine/baremetal TARGET=amd-rdna3 usb-esp`.** That writes a
+whole-disk GPT image (`build/llm-asm-amd-rdna3-usb.img`) with one FAT32 ESP at
+the 1 MiB alignment and `/EFI/BOOT/BOOTX64.EFI` on it, which is what a real
+machine's firmware boots unprompted. `usb-img` is the other packer and is the
+wrong one here: it builds the Qwen3.5 image and writes an `ASMLGGUF` superblock
+past the ESP that only `drivers/nvidia_ga10x/ga10x_qwen35.inc` reads, and this
+target streams no payload - the 9 gfx1100 blobs are linked into the image and
+`loader.asm` embeds a FAT manifest only under `GPU_HAS_NVIDIA_DRIVER`, so there
+is no `MODEL.DAT` to find. Pass `ESP_MIB=` to size the partition; 64 MiB is
+roomy for a 2.2 MiB loader and leaves the stick usable for other files.
+
 **Capture the log over COM1, not over the network.** The image has a working
 network stack and an HTTP server even on this target, and `GET /screenshot`
 returns the whole GOP framebuffer as a 32-bit BMP - but that framebuffer is
