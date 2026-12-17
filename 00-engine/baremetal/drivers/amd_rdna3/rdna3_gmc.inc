@@ -60,8 +60,8 @@ rd_gpuvm_init:
     ; Both hubs report whether their invalidate ACK actually arrived. A hub whose
     ; TLB never acknowledges has not flushed the old translations, so publishing
     ; rd_gpuvm_ready anyway would let the queue and the smoke kernel run against a
-    ; walker that may still hold stale entries - and rd_bringup_done would then
-    ; stop gpu_probe from ever trying again.
+    ; walker that may still hold stale entries - and rd_bringup_stage would then
+    ; record this stage as done and skip it on every later `gpu` call.
     call rd_gfxhub_identity
     test eax,eax
     jz .fail

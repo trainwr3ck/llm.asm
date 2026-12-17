@@ -36,7 +36,7 @@
 ; It cannot tail-call hex: hex leaves eax holding the last digit it emitted, and
 ; gpu_probe prints a stage result and then tests it, so a tail call turned a
 ; failure return of 0 into ASCII '0' and the stage read as success. That is how a
-; transient bring-up failure could set rd_bringup_done and disable every retry.
+; transient bring-up failure could mark its stage complete and skip it forever.
 ; Save the caller's rax and hand it back.
 rd_field_reg:
     push rax
@@ -240,10 +240,16 @@ gpu_probe:
     mov [m1_usable_fb],rax                 ; m1_usable_fb is a SIZE
     mov rax,[rd_vram_start]
     mov [m2_vram_base],rax
-    ; Only rewind the bump pointer on a first pass.  gpu_probe is re-callable
-    ; (the `gpu` shell verb), and re-issuing m2_vram_cur would orphan the block
-    ; the HQD queue is already running out of.
-    cmp byte [rd_bringup_done],0
+    ; Only rewind the bump pointer before anything has been allocated.  gpu_probe
+    ; is re-callable (the `gpu` shell verb), and re-issuing m2_vram_cur would
+    ; orphan the block the page table walker or the HQD queue is already using.
+    ; Stage 0 is the only stage at which nothing has been allocated yet: stage 2
+    ; carves the page table and stage 3 the queue block.  Retrying a failed stage
+    ; therefore leaks that stage's previous block, which is the right trade for a
+    ; path whose whole purpose is to be re-run by hand on a card that has never
+    ; been run; the alternative, rewinding, would orphan a block something may
+    ; still be using.
+    cmp byte [rd_bringup_stage],0
     jne .keep_cur
     mov [m2_vram_cur],rax
 .keep_cur:
@@ -298,49 +304,90 @@ gpu_probe:
 
     ; --- bring-up: HAL init, VMID 0 aperture, compute queue, smoke test ---
     ; gpu_probe is the only entry point the base calls into a driver
-    ; (loader.asm:331 and the `gpu` shell verb), so the whole sequence is
-    ; driven from here rather than from a new shell verb.  Each stage reports
-    ; honestly and the next one is skipped if it failed.
+    ; (loader.asm and the `gpu` shell verb), so the whole sequence is driven
+    ; from here rather than from a new shell verb.  Each stage reports honestly
+    ; and the next one is skipped if it failed.
     ;
-    ; RUN IT ONCE.  The `gpu` verb re-enters gpu_probe, and re-running this
-    ; sequence would rewrite the HQD block while CP_HQD_ACTIVE is set - the one
-    ; thing that wedges a live queue - and leak the block the queue is running
-    ; out of.  On a second pass, report the state instead.
-    cmp byte [rd_bringup_done],0
-    jne .already_up
+    ; STAGE BY STAGE, NOT ALL OR NOTHING.  rd_bringup_stage records the highest
+    ; stage that completed, and the `gpu` verb resumes at the next one. A single
+    ; done-flag cannot express that: set it before the first register write and a
+    ; stage-2 failure can never be retried, set it only at the end and a
+    ; successful run re-enters the sequence and rewrites the HQD block while
+    ; CP_HQD_ACTIVE is set, which is the one thing that wedges a live queue.
+    ; Stages are numbered from 1 so that 0 means "nothing has run".
+    ;
+    ; Stage 1 only checks variables that gpu_probe already published, so it runs
+    ; either way and still reports what it found.
+    movzx eax,byte [rd_bringup_stage]
+    test eax,eax
+    jnz .past_init
     call driver_init_hw
     rd_show32 k_rd_init_hw,eax
     test eax,eax
     jz .done
+    mov byte [rd_bringup_stage],1
+.past_init:
 
-    ; From here down hardware is being touched, so this is the last safe retry
-    ; point: mark the sequence as run before the first register write.
-    mov byte [rd_bringup_done],1
+    ; Stage 2 is the first stage that writes a register, so it is gated on the IP
+    ; discovery table being valid.  Without it, rd_ip_base[] holds the navi10
+    ; fallbacks that rd_ip_base_seed wrote, and every RSTORE below resolves
+    ; against a table this card never confirmed - a write to an MMIO offset that
+    ; belongs to some other IP block.  Reading those offsets is harmless enough;
+    ; writing them is not, and this is the first run on hardware that has never
+    ; been run.  Sizing and the status reads above stay available either way, so
+    ; a failed discovery still reports what the card said.
+    movzx eax,byte [rd_disc_ok]
+    test eax,eax
+    jnz .disc_ok
+    say k_rd_no_disc
+    jmp .done
+.disc_ok:
+
+    cmp byte [rd_bringup_stage],1
+    ja .past_gpuvm
     call rd_gpuvm_init
     rd_show32 k_rd_gpuvm_ok,eax
     test eax,eax
     jz .done
+    mov byte [rd_bringup_stage],2
     rd_show64 k_rd_gpuvm_lo,[rd_vram_start]
     rd_show64 k_rd_gpuvm_hi,[rd_vram_end]
     call nl
+.past_gpuvm:
 
+    cmp byte [rd_bringup_stage],2
+    ja .past_queue
     call rd_queue_init
     rd_show32 k_rd_queue_ok,eax
     test eax,eax
     jz .done
+    mov byte [rd_bringup_stage],3
     rd_show64 k_rd_queue_ring,[rd_ring_va]
     rd_show32 k_rd_queue_dbl,QUEUE0_DOORBELL_BYTE
     call nl
+.past_queue:
 
+    cmp byte [rd_bringup_stage],3
+    ja .all_up
     call rd_smoke_run
     rd_show32 k_rd_smoke_ok,eax
+    test eax,eax
+    jz .done
+    mov byte [rd_bringup_stage],4
     rd_show64 k_rd_smoke_val,[rd_smoke_result]
     say k_rd_smoke_want
     call nl
     jmp .done
 
-.already_up:
+    ; Everything ran. Report the state instead of re-running it: re-entering
+    ; rd_queue_init would rewrite the HQD block while CP_HQD_ACTIVE is set, and
+    ; re-entering driver_alloc would orphan the block the queue lives in.
+.all_up:
     say k_rd_bringup_up
+    ; One byte each; rd_show32 would load four.
+    movzx esi,byte [rd_bringup_stage]
+    lea rdi,[k_rd_stage]
+    call rd_field_reg
     ; rd_queue_ready is one byte; rd_show32 would load four, so widen it here.
     movzx esi,byte [rd_queue_ready]
     lea rdi,[k_rd_queue_ok]

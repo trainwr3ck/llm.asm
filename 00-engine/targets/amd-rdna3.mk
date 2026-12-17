@@ -46,7 +46,10 @@
 #     and this host has none. Treat every RDNA3-specific behaviour as unverified
 #     until it is seen on silicon.
 #   - Bring-up order for this driver is probe -> VMID 0 aperture -> MEC/HQD ->
-#     AQL, with PSP/SMU microcode load and SDMA still outstanding. Note that
+#     AQL, with PSP/SMU microcode load and SDMA still outstanding. Each stage is
+#     resumable (rd_bringup_stage), so a failed one is retried by re-running the
+#     `gpu` verb, and no register is written until IP discovery validates the
+#     ip_base table. Note that
 #     mainline routes gfx11 user queues through MES (mes_v11_0 add_hw_queue);
 #     this driver programs the HQD directly instead, which is the open question
 #     for the first real-silicon run. See PORTING_GPU.md and

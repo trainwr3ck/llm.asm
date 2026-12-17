@@ -517,6 +517,10 @@ rd_mqd_img:         resb 776                ; v11_compute_mqd, 194 dwords
 rd_aql_pkt:         resb 64                 ; scratch AQL dispatch packet
 rd_gpuvm_ready:     resb 1
 rd_queue_ready:     resb 1
-rd_bringup_done:    resb 1                  ; bring-up ran once; gpu_probe is re-callable
+rd_bringup_stage:   resb 1                  ; highest bring-up stage completed; see
+                                            ; rdna3_probe.inc for the stage numbers.
+                                            ; gpu_probe is re-callable and resumes at
+                                            ; the next stage rather than refusing to run
+                                            ; again after a stage failed.
 rd_smoke_result:    resq 1                  ; cbuf0[0] read back after the smoke test
 %endif

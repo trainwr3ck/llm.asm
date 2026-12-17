@@ -19,6 +19,8 @@ k_rd_bar_dbl_len: db ` len=`,0
 
 k_rd_disc:      db `IP discovery table=`,0
 k_rd_disc_off:  db ` TMR offset=`,0
+; Bring-up writes registers, so it does not start on fallback ip_base values.
+k_rd_no_disc:   db `IP discovery table not validated: bring-up skipped, no register written\r\n`,0
 
 k_rd_memsize:   db `RCC_CONFIG_MEMSIZE MiB=`,0
 k_rd_vram:      db `mc_vram_size=`,0
@@ -48,7 +50,8 @@ k_rd_queue_dbl: db ` doorbell byte=`,0
 k_rd_smoke_ok:  db `rd_smoke_run=`,0
 k_rd_smoke_val: db ` cbuf0[0]=`,0
 k_rd_smoke_want: db ` (0xDEADBEEFCAFEBABE expected)\r\n`,0
-k_rd_bringup_up: db `bring-up already ran: HQD left as-is, no re-alloc\r\n`,0
+k_rd_bringup_up: db `bring-up complete: HQD left as-is, no re-alloc\r\n`,0
+k_rd_stage:     db ` bring-up stage=`,0
 
 k_rd_fw_sos:    db `PSP SOS img=`,0
 k_rd_fw_ta:     db ` PSP TA img=`,0

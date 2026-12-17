@@ -117,8 +117,8 @@ re-break by reading the helper as if it did something more obvious.
 - **`rd_field_reg` preserves `rax`.** It cannot tail-call `console.inc`'s `hex`,
   which leaves `eax` holding the last digit it printed. `gpu_probe` prints each
   bring-up stage and then tests `eax`, so a tail call turned a failure return of
-  `0` into ASCII `'0'` and the stage counted as success - enough to set
-  `rd_bringup_done` on a transient failure and disable every retry.
+  `0` into ASCII `'0'` and the stage counted as success - enough to mark a
+  bring-up stage complete on a transient failure and skip it forever.
 - **A `REP STOS` loop consumes `ecx`, which is an argument register here.**
   `driver_fill_launch` takes `cbuf0_va` in `rcx` and `rd_mqd_build` takes
   `eop_gpu_va` there; both zero their structure with `REP STOS`, so both stored a
@@ -153,6 +153,24 @@ re-break by reading the helper as if it did something more obvious.
   read into `rd_disc_buf`. amdgpu gets this protection for free by parsing
   through a mapped pointer into VRAM it owns; here the table is a copy in a fixed
   buffer, so the check has to be explicit.
+- **Bring-up is staged, not all-or-nothing.** `rd_bringup_stage` holds the
+  highest stage that completed - 1 `driver_init_hw`, 2 `rd_gpuvm_init`,
+  3 `rd_queue_init`, 4 `rd_smoke_run` - and each stage is skipped only if it
+  already ran. A single done-flag cannot express both requirements at once: set
+  it before the first register write and a stage-2 failure can never be retried
+  through the `gpu` verb, set it only at the end and a successful run re-enters
+  the sequence and rewrites the HQD block while `CP_HQD_ACTIVE` is set, which is
+  the one thing that wedges a live queue. Stage numbers start at 1 so that 0
+  means "nothing has run", and the bump-pointer rewind happens only at stage 0.
+  Retrying a failed stage leaks that stage's previous VRAM block; rewinding
+  instead would orphan a block the page table walker or the queue may still use.
+- **No register is written before IP discovery is validated.** Stage 2 is the
+  first writer, so `gpu_probe` stops there when `rd_disc_ok` is 0 and prints
+  `IP discovery table not validated`. Otherwise every `RSTORE` resolves against
+  the navi10 fallbacks `rd_ip_base_seed` left in `rd_ip_base[]` - a table this
+  card never confirmed, so a write could land on an offset belonging to some
+  other IP block. Reads are harmless, so sizing and the status reads still run
+  either way and a failed discovery still reports what the card said.
 
 ## Status
 
@@ -162,3 +180,25 @@ run on silicon.** The negative path is confirmed under QEMU/OVMF with no AMD
 card: the image boots and reports no RDNA3 device. Note that mainline routes
 gfx11 user queues through MES (`mes_v11_0` `add_hw_queue`); this driver programs
 the HQD directly, which is the open question for a first real run.
+
+Things a first silicon run should check, in order, with the `gpu` verb re-run
+between stages so a failure can be retried without re-flashing:
+
+- **The HDP flush offset.** `rd_hdp_flush` writes a dword at
+  `rd_mmio + HDP_MEM_FLUSH_BYTE`, where the offset is
+  `MMIO_REG_HOLE_OFFSET(0x80000 - 4096) + 0`. amdgpu instead uses
+  `adev->rmmio_remap.reg_offset`, which it derives from the BAR length, and the
+  alternative reading is
+  `SOC15_REG_OFFSET(NBIO, 0, mmBIF_BX_PF0_HDP_MEM_COHERENCY_FLUSH_CNTL) << 2` -
+  a completely different address, in a block whose register *is* defined here
+  (`R_BIF_BX_PF0_HDP_MEM_COHERENCY_FLUSH_CNTL`, index `0x000f7`, BASE_IDX 2,
+  IP_NBIO). Neither reading has been checked against hardware, so the first run
+  should read both and confirm which one the card actually honours before
+  trusting any CPU-side VRAM write.
+- **`rd_ip_base[]` against the discovery table,** now that stage 2 refuses to run
+  on fallbacks: if discovery fails on a real card, the report still shows the TMR
+  offset and `num_ips`, which is what is needed to fix the parser.
+- **BAR sizes** - MMIO length against the 2 MiB hole assumption above, and the
+  doorbell aperture against `CP_HQD_VMID`/`CP_MEC_DOORBELL_RANGE`.
+- **Whether a directly programmed HQD is accepted at all** on gfx11, which is the
+  MES question above.
